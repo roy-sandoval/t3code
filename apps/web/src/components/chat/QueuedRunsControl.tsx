@@ -50,6 +50,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironmentLabel } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { withoutTaskLogReference } from "../../taskLogUpdate";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
@@ -173,7 +174,7 @@ export function QueuedRunsControl({
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
-      text,
+      text: withoutTaskLogReference(text),
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
       editable: context?.guest === undefined,
       attachments,

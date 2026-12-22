@@ -288,6 +288,33 @@ export function formatDayAwareTimestamp(
   return `${formatNumericDate(date, messageDay.year === today.year, timeZone)} ${time}`;
 }
 
+const shortDateOptions: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+const shortDateFormatter = new Intl.DateTimeFormat(timestampLocale, {
+  ...shortDateOptions,
+  timeZone: "UTC",
+});
+const shortDateWithYearFormatter = new Intl.DateTimeFormat(timestampLocale, {
+  ...shortDateOptions,
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** The time for today and the date before that, where there is room for only one. */
+export function formatCompactTimestamp(
+  isoDate: string,
+  timestampFormat: TimestampFormat,
+  nowMs: number = Date.now(),
+): string {
+  const date = parseTimestampDate(isoDate);
+  if (!date) return "";
+  const today = calendarDay(new Date(nowMs), undefined);
+  const day = calendarDay(date, undefined);
+  if (day.index >= today.index) return formatTime(date, timestampFormat);
+  return (day.year === today.year ? shortDateFormatter : shortDateWithYearFormatter).format(
+    wallClockAsUtc(date),
+  );
+}
+
 /** `timeZone` overrides the system's current zone. */
 export function formatUpcomingTimestamp(
   isoDate: string,

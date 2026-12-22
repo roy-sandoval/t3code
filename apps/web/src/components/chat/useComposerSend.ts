@@ -78,6 +78,20 @@ import {
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
+import { changeTaskLog, EMPTY_TASK_LOG, readTaskLog } from "~/taskLog";
+import {
+  outgoingTaskLog,
+  withTaskLogRecord,
+  withTaskLogReference,
+  withoutTaskLogReference,
+} from "~/taskLogUpdate";
+import {
+  copyThreadNotes,
+  outgoingThreadNotes,
+  updateThreadNotes,
+  withThreadNotesRecord,
+  withThreadNotesReference,
+} from "~/threadNotes";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -287,6 +301,10 @@ interface ComposerSendInput {
   readonly keepFullHistory: boolean;
   /** `/clear` can arm a fresh session on this thread. */
   readonly freshSessionAvailable: boolean;
+  /** The last finished compaction, which can drop the thread's notes from the agent's context. */
+  readonly latestCompactionId: string | null;
+  /** The user shows the task log, so the agent is asked to keep it. */
+  readonly keepsTaskLog: boolean;
   readonly onForkLatest: ForkLatest | undefined;
   readonly resumeCompactionTokens: number | null;
   readonly usageLimitsKey: string | null;
@@ -388,6 +406,8 @@ export function useComposerSend(input: ComposerSendInput) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable,
+    latestCompactionId,
+    keepsTaskLog,
     onForkLatest,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -1217,6 +1237,35 @@ export function useComposerSend(input: ComposerSendInput) {
           attachmentId: attachmentIds[index] ?? attachment.id,
         })),
       });
+    // Approval feedback goes out as plain text, so it carries no notes.
+    const threadNotes = outgoingThreadNotes({
+      threadId: threadIdForSend,
+      messageText: messageTextForSend,
+      compactionId: latestCompactionId,
+      contextResets: freshArm !== undefined || compactBeforeSend,
+    });
+    const taskLog = keepsTaskLog
+      ? outgoingTaskLog({
+          threadId: threadIdForSend,
+          // Several models each start a thread of their own, with nothing done yet.
+          log: multipleModelSelections === null ? readTaskLog(threadIdForSend) : EMPTY_TASK_LOG,
+          messageText: messageTextForSend,
+          agent: JSON.stringify([
+            latestCompactionId,
+            ctxSelectedModelSelection.instanceId,
+            ctxSelectedModel,
+          ]),
+          contextResets: freshArm !== undefined || compactBeforeSend,
+        })
+      : null;
+    const withNotesRecords = (context: ReturnType<typeof buildOutgoingMessageContext>) =>
+      withTaskLogRecord(withThreadNotesRecord(context, threadNotes), taskLog);
+    const buildContextWithNotes = (attachmentIds: ReadonlyArray<string>) =>
+      withNotesRecords(buildOutgoingMessageContext(attachmentIds));
+    const textWithNotes = withTaskLogReference(
+      withThreadNotesReference(messageTextForSend, threadNotes),
+      taskLog,
+    );
     const outgoingMessageContext = buildOutgoingMessageContext(
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );
@@ -1227,7 +1276,7 @@ export function useComposerSend(input: ComposerSendInput) {
       model: ctxSelectedModel,
       models: ctxSelectedProviderModels,
       effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      text: textWithNotes || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
     if (
       isCurrentRouteThread() &&
@@ -1244,7 +1293,7 @@ export function useComposerSend(input: ComposerSendInput) {
       {
         selections: multipleModelSelections ?? [],
         providerInstanceEntries,
-        messageText: messageTextForSend,
+        messageText: textWithNotes,
       },
       m,
     )) {
@@ -1538,7 +1587,8 @@ export function useComposerSend(input: ComposerSendInput) {
         attachmentsPromise: turnAttachmentsPromise,
         usesAttachmentUploads: turnUsesAttachmentUploads,
         readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
-        buildOutgoingMessageContext,
+        buildOutgoingMessageContext: buildContextWithNotes,
+        threadNotesVersion: threadNotes?.version ?? null,
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
       });
@@ -1554,9 +1604,11 @@ export function useComposerSend(input: ComposerSendInput) {
     const optimisticMessage: ChatMessage = {
       id: messageIdForSend,
       role: "user",
-      text: outgoingMessageText,
       ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
-      ...(outgoingMessageContext !== undefined ? { context: outgoingMessageContext } : {}),
+      ...withMessageContext({
+        text: withoutTaskLogReference(outgoingMessageText),
+        context: withNotesRecords(outgoingMessageContext),
+      }),
       runId: null,
       createdAt: messageCreatedAt,
       updatedAt: messageCreatedAt,
@@ -1734,7 +1786,7 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: turnAttachmentsResult.value,
             ...withMessageContext({
               text: outgoingMessageText,
-              context: buildOutgoingMessageContext(
+              context: buildContextWithNotes(
                 boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
               ),
             }),
@@ -1778,6 +1830,8 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        if (threadNotes) updateThreadNotes(threadIdForSend, { sent: threadNotes.version });
+        if (taskLog) changeTaskLog(threadIdForSend, (log) => ({ ...log, ...taskLog.sent }));
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
@@ -1837,13 +1891,12 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure !== null) {
       if (isLocalDraftThread && draftId && draftThread) {
         const failureError = squashAtomCommandFailure(failure);
-        restoreFailedDraftThread(
-          draftId,
-          draftThread,
+        const restoredThreadId =
           wasBootstrapThreadDeleted(failureError) || wasLaunchThreadIdTaken(failureError)
             ? newThreadId()
-            : threadIdForSend,
-        );
+            : threadIdForSend;
+        copyThreadNotes(threadIdForSend, restoredThreadId, null);
+        restoreFailedDraftThread(draftId, draftThread, restoredThreadId);
         clearBackgroundDraftSubmissionByRef(scopeThreadRef(environmentId, threadIdForSend));
       }
       // Only an acknowledged send replaces its optimistic row, so a failed one leaves here.

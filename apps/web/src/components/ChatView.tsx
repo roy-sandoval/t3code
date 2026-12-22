@@ -58,6 +58,8 @@ import { useQueuedRunEdit } from "./chat/useQueuedRunEdit";
 import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import { useStableCallback } from "../hooks/useStableCallback";
+import { useTaskLogKeeper } from "../hooks/useTaskLogKeeper";
+import { resolveThreadDetailsVisibility } from "./chat/threadDetailsItems";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
 import {
@@ -3643,6 +3645,9 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const keepsTaskLog = useClientSettings(
+    (settings) => resolveThreadDetailsVisibility(settings).taskLog,
+  );
   const { onSend, captureDetachedSend } = useComposerSend({
     environmentId,
     workspaceMissing: missingWorkspace !== null,
@@ -3687,6 +3692,11 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationDurationMs,
     keepFullHistory,
     freshSessionAvailable: freshSessionCommandAvailable,
+    latestCompactionId:
+      serverVisibleTurnItems.findLast(
+        ({ item }) => item.type === "compaction" && item.status === "completed",
+      )?.item.id ?? null,
+    keepsTaskLog,
     onForkLatest,
     resumeCompactionTokens,
     usageLimitsKey,
@@ -4998,6 +5008,9 @@ export default function ChatView(props: ChatViewProps) {
       checkpointScopes={serverProjection?.checkpointScopes}
     >
       {content}
+      {isServerThread && keepsTaskLog && activeThreadRef ? (
+        <TaskLogKeeper threadRef={activeThreadRef} />
+      ) : null}
     </FileMetadataThreadProvider>
   );
 }
@@ -5033,6 +5046,12 @@ function usePendingHandoffRow(
 function preventMiddleClickPasteOutsideEditable(event: ReactMouseEvent) {
   if (event.button !== 1 || isEditableFocused(event.target)) return;
   event.preventDefault();
+}
+
+/** Runs with the thread open or its details closed, since the next message carries the log. */
+function TaskLogKeeper(props: { readonly threadRef: ScopedThreadRef }) {
+  useTaskLogKeeper(props.threadRef);
+  return null;
 }
 
 function PreviewSessionSync(props: { readonly threadRef: ScopedThreadRef }) {

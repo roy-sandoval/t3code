@@ -72,6 +72,8 @@ import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
+import { THREAD_NOTES_CONTEXT_KIND, threadNotesFromContext } from "~/threadNotes";
+import { ThreadNotesChip } from "./ThreadNotesChip";
 import {
   asKnownContextRecord,
   resolveUserMessageContext,
@@ -903,6 +905,16 @@ function UserTimelineRow({
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
+    if (reference.kind === THREAD_NOTES_CONTEXT_KIND) {
+      return (
+        <span data-thread-find-ignore>
+          <ThreadNotesChip
+            label={reference.label}
+            notes={threadNotesFromContext(row.message.context, reference.contextId)}
+          />
+        </span>
+      );
+    }
     const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;

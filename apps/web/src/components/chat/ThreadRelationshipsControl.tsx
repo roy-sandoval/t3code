@@ -103,6 +103,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+import { isTaskLogChecker } from "../../taskLog";
 import {
   rightPanelHostRef,
   selectThreadRightPanelState,
@@ -660,6 +661,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   ];
   const graph = deriveThreadRelationshipGraph({ threads: shells, projection });
   const isHiddenRelation = (threadId: ThreadId) =>
+    isTaskLogChecker(threadId) ||
     hiddenKeys.has(threadKey({ environmentId: props.environmentId, threadId }));
   // While hiding, an unloaded parent, fork or transfer may be hidden; unloaded subagent
   // children (idle, left out of the shell) follow this visible thread, so they stay.

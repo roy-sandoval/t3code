@@ -56,6 +56,7 @@ import {
   type TurnDiffSummary,
 } from "./types";
 import type { MessageResolver } from "./i18n/messages";
+import { withoutTaskLogReference, withoutTaskLogUpdate } from "./taskLogUpdate";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
 import { shallow } from "zustand/vanilla/shallow";
@@ -637,7 +638,10 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       const message: ChatMessage = {
         id: item.messageId,
         role: item.type === "user_message" ? "user" : "assistant",
-        text: item.text,
+        text:
+          item.type === "user_message"
+            ? withoutTaskLogReference(item.text)
+            : withoutTaskLogUpdate(item.text),
         ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
         ...((item.attachments?.length ?? 0) > 0
           ? {

@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
   ThreadId,
   WS_METHODS,
   type OrchestrationV2ThreadLaunchInput,
@@ -41,11 +42,15 @@ import {
   saveVoiceRecording,
 } from "~/lib/voiceRecordingStore";
 import { useRightPanelStore } from "~/rightPanelStore";
+import { changeTaskLog, readTaskLog, settleTaskLogCheck } from "~/taskLog";
+import { readThreadNotes } from "~/threadNotes";
 import { getRouter } from "~/router";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CLAUDE_PROVIDER,
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -1090,7 +1095,9 @@ it("pastes oversized local files as path chips in full access and keeps the limi
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({
         type: "message.dispatch",
-        text: "extract this [Fight Night Round 3 (USA).7z](/tmp/Fight%20Night%20Round%203%20%28USA%29.7z) please",
+        text: expect.stringContaining(
+          "extract this [Fight Night Round 3 (USA).7z](/tmp/Fight%20Night%20Round%203%20%28USA%29.7z) please",
+        ),
       }),
     ),
   );
@@ -1535,4 +1542,190 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+it("sends the notes typed beside a thread to its agent once, as a chip on the message", async () => {
+  localStorage.clear();
+  await page.viewport(1500, 900);
+  const thread = threadWithHistory("notes-send", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await act(async () => {
+    const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    useRightPanelStore.getState().setThreadPanelOpen(ref, "popover", true);
+  });
+  const purpose = page.getByRole("textbox", { name: "Purpose" });
+  await expect.element(purpose).toBeVisible();
+  await purpose.fill("Ship the fork");
+  await page.getByRole("textbox", { name: "Key notes" }).click();
+  await userEvent.keyboard("- Keep it small");
+
+  const messages = () =>
+    dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Start here{Enter}");
+  await vi.waitFor(() => expect(messages()).toHaveLength(1));
+  expect(messages()[0]).toMatchObject({
+    text: expect.stringMatching(/^Start here\n\n\[Purpose and key notes\]\(t3-context:/),
+    context: {
+      records: [
+        {
+          kind: "thread-notes",
+          payload: { purpose: "Ship the fork", keyNotes: "- Keep it small" },
+        },
+        { kind: "task-log" },
+      ],
+    },
+  });
+  const chip = page.getByRole("button", { name: /Purpose and key notes/ });
+  await expect.element(chip).toBeVisible();
+  await vi.waitFor(() => expect(readThreadNotes(thread.id).sent).not.toBeNull());
+  await chip.click();
+  await expect.element(page.getByRole("dialog").getByText("- Keep it small")).toBeVisible();
+});
+
+it("keeps the thread's tasks from the agent's replies and the user's own edits", async () => {
+  localStorage.clear();
+  await page.viewport(1500, 1000);
+  const CLAUDE = ProviderInstanceId.make("claudeAgent");
+  const CODEX = ProviderInstanceId.make("codex");
+  const history = threadWithHistory("task-log", 2, { instanceId: CODEX, model: "gpt-5.4" });
+  const opus = { instanceId: CLAUDE, model: "claude-opus-4-6" };
+  const reports = [
+    "+ in progress: Set up the sidebar\n- Added its frame",
+    "#1 done\n- Clamped its width\n> Not tried on a phone\n+ backlog: Add a print view",
+  ];
+  const [first, second] = history.runs;
+  const withReport = (item: (typeof history.items)[number]) =>
+    item.type === "assistant_message"
+      ? {
+          ...item,
+          text: `${item.text}\n\n<!-- task-log\n${reports[item.runId === first!.id ? 0 : 1]}\n-->`,
+        }
+      : item;
+  const thread = {
+    ...history,
+    modelSelection: opus,
+    runs: [first!, { ...second!, providerInstanceId: CLAUDE, modelSelection: opus }],
+    items: history.items.map(withReport),
+    messages: history.items.map(withReport).flatMap((item) =>
+      item.type === "assistant_message"
+        ? [
+            {
+              id: item.messageId,
+              threadId: item.threadId,
+              runId: item.runId,
+              nodeId: null,
+              role: "assistant" as const,
+              text: item.text,
+              attachments: [],
+              streaming: false,
+              createdBy: "agent" as const,
+              creationSource: "provider" as const,
+              createdAt: item.updatedAt,
+              updatedAt: item.updatedAt,
+            },
+          ]
+        : [],
+    ),
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [CODEX_PROVIDER, CLAUDE_PROVIDER],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText(`Answer 1 for ${thread.id}.`)).toBeVisible();
+  expect(document.body.textContent).not.toContain("task-log\n");
+  await act(async () => {
+    const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const panels = useRightPanelStore.getState();
+    panels.setThreadPanelOpen(ref, "inline", true);
+    panels.setThreadPanelOpen(ref, "popover", true);
+  });
+
+  const log = page.getByRole("region", { name: "Task log" });
+  const group = (name: string) => log.getByRole("group", { name });
+  const task = group("Done").getByRole("button", { name: /(?<!Edit )Set up the sidebar/ });
+  await expect.element(task.getByText("GPT-5.4")).toBeVisible();
+  await expect.element(task.getByText("Opus 4.6")).toBeVisible();
+  await expect.element(group("Done").getByRole("time")).toBeVisible();
+  await task.click();
+  await expect.element(log.getByText("Clamped its width")).toBeVisible();
+  await expect.element(log.getByText("Still open: Not tried on a phone")).toBeVisible();
+  await expect.element(group("Backlog").getByText("Add a print view")).toBeVisible();
+  await expect.element(group("In progress")).not.toBeInTheDocument();
+
+  await log.getByRole("button", { name: "Add to backlog" }).click();
+  await userEvent.keyboard("Add a dark theme{Enter}");
+  await expect.element(group("Backlog").getByText("Add a dark theme")).toBeVisible();
+  await log.getByRole("button", { name: "Edit Add a dark theme" }).click();
+  await page.getByRole("menuitem", { name: "Move to In progress" }).click();
+  await expect.element(group("In progress").getByText("Add a dark theme")).toBeVisible();
+  await log.getByRole("button", { name: "Edit Add a dark theme" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await userEvent.clear(page.getByRole("textbox", { name: "Task name" }));
+  await userEvent.keyboard("Add themes{Enter}");
+  await expect.element(group("In progress").getByText("Add themes")).toBeVisible();
+  await log.getByRole("button", { name: "Edit Add a print view" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect.element(group("Backlog")).not.toBeInTheDocument();
+
+  await act(async () => {
+    const { run } = readTaskLog(thread.id).tasks.find(({ id }) => id === 1)!;
+    changeTaskLog(thread.id, (stored) => ({ ...stored, toCheck: run }));
+    settleTaskLogCheck(thread.id, run!, {
+      kind: "conflict",
+      text: "Says tests pass, but 2 failed",
+    });
+  });
+  await expect.element(log.getByText("Says tests pass, but 2 failed")).toBeVisible();
+  await expect.element(task.getByRole("img", { name: "Does not match the record" })).toBeVisible();
+
+  await log.getByRole("button", { name: "Collapse task log" }).click();
+  await expect.element(task).not.toBeInTheDocument();
+  await log.getByRole("button", { name: "Expand task log" }).click();
+  await expect.element(task).toBeVisible();
+
+  // The agent reads the log with the next message, and the user sees only their own words.
+  const messages = () =>
+    dispatchedCommands().filter((command) => command.type === "message.dispatch");
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await userEvent.keyboard("Carry on{Enter}");
+  await vi.waitFor(() => expect(messages()).toHaveLength(1));
+  expect(messages()[0]).toMatchObject({
+    text: expect.stringMatching(/^Carry on\n\n\[Task log\]\(t3-context:/),
+    context: {
+      records: [
+        {
+          kind: "task-log",
+          payload: {
+            about: expect.stringContaining("You keep the task log"),
+            log: "#3 in progress: Add themes\n#1 done: Set up the sidebar\n> Not tried on a phone\n- In doubt: Says tests pass, but 2 failed",
+          },
+        },
+      ],
+    },
+  });
+  await expect.element(page.getByText("Carry on", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /Task log:/ })).not.toBeInTheDocument();
 });

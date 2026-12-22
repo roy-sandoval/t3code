@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { formatDayAwareTimestamp, formatUpcomingTimestamp } from "./timestampFormat";
+import {
+  formatCompactTimestamp,
+  formatDayAwareTimestamp,
+  formatUpcomingTimestamp,
+} from "./timestampFormat";
 
 describe("timestamps in an explicit time zone", () => {
   // 23:00 UTC on July 1 is 7 PM on July 1 in New York, whatever the host zone.
@@ -18,4 +22,14 @@ describe("timestamps in an explicit time zone", () => {
       /^yesterday at /,
     );
   });
+});
+
+it("shortens a timestamp to today's time or an earlier date", () => {
+  const now = new Date(2026, 11, 22, 11, 30).getTime();
+  const at = (...parts: [number, number, number, number, number]) =>
+    formatCompactTimestamp(new Date(...parts).toISOString(), "12-hour", now);
+  expect(at(2026, 11, 22, 0, 5)).toMatch(/^12:05\sAM$/);
+  expect(at(2026, 11, 21, 23, 55)).toContain("21");
+  expect(at(2026, 11, 21, 23, 55)).not.toMatch(/:|2026/);
+  expect(at(2025, 11, 21, 9, 0)).toContain("2025");
 });

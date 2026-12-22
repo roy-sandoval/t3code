@@ -67,6 +67,8 @@ import { clearThreadPreviewState } from "../previewStateStore";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { removeThreadDetailsExpanded } from "../threadDetailsExpandedStore";
+import { removeTaskLog } from "../taskLog";
+import { removeThreadNotes } from "../threadNotes";
 import { buildThreadRouteParams, resolveThreadRouteRef } from "../threadRoutes";
 import { formatWorktreePathForDisplay, getOrphanedWorktreePathForThread } from "../worktreeCleanup";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -314,6 +316,8 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
   useDiffPanelStore.getState().removeThread(ref);
   usePreviewMiniPlayerStore.getState().removeThread(ref);
   removeThreadDetailsExpanded(ref);
+  removeThreadNotes(ref.threadId);
+  removeTaskLog(ref.threadId);
 }
 
 /** A No project thread that already has its own folder, on a server that can promote it. */
@@ -577,6 +581,8 @@ export function useThreadActions() {
           releaseComposerDraftUploads(ref);
           clearComposerDraftForThread(ref);
           removeThreadDetailsExpanded(ref);
+          removeThreadNotes(ref.threadId);
+          removeTaskLog(ref.threadId);
         }
         expireThreadUndos(target, [...LIST_PLACEMENT_UNDO_KINDS, "archive"]);
         refreshArchivedThreadsForEnvironment(target.environmentId);
@@ -800,6 +806,8 @@ export function useThreadActions() {
       releaseComposerDraftUploads(sideChatRef);
       clearComposerDraftForThread(sideChatRef);
       removeThreadDetailsExpanded(sideChatRef);
+      removeThreadNotes(sideChatRef.threadId);
+      removeTaskLog(sideChatRef.threadId);
     }
     clearProjectDraftThreadById(
       scopeProjectRef(threadRef.environmentId, thread.projectId),

@@ -26,6 +26,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { threadEnvironment } from "../../state/threads";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { copyThreadNotes } from "../../threadNotes";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -103,6 +104,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     usesAttachmentUploads,
     readFileBlockReason,
     buildOutgoingMessageContext,
+    threadNotesVersion,
     isCurrentSend,
     draftChangedDuringPreparation,
   }: {
@@ -119,6 +121,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly buildOutgoingMessageContext: (
       attachmentIds: ReadonlyArray<string>,
     ) => ReturnType<typeof buildMessageContext>;
+    /** The purpose and key notes these messages carry, if any. */
+    readonly threadNotesVersion: string | null;
     /** False once a newer send from this composer started. */
     readonly isCurrentSend: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
@@ -179,6 +183,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
             start: (targetThreadId) => {
+              copyThreadNotes(threadId, targetThreadId, threadNotesVersion);
               return startThreadTurn({
                 environmentId,
                 input: {

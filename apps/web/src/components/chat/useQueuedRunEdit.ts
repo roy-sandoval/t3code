@@ -72,6 +72,8 @@ import {
   threadEnvironment,
 } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { changeTaskLog } from "../../taskLog";
+import { withoutTaskLogReference } from "../../taskLogUpdate";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
@@ -339,7 +341,9 @@ export function useQueuedRunEdit(input: {
     )
       return;
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
-    const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
+    const sentText = stripAttachmentOnlyBootstrapPrompt(withoutTaskLogReference(request.text));
+    // The edited message goes without the task log, so the next one has to explain it in full.
+    changeTaskLog(activeThreadId, (log) => ({ ...log, taught: null, sent: null }));
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
     const context = message?.context;
     const referenced = new Set(collectInlineContextIds(sentText));
